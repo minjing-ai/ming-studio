@@ -793,7 +793,14 @@ footer button:hover{color:var(--accent)}
       opts.headers = { "Content-Type": "application/json" };
       opts.body = JSON.stringify(body);
     }
-    return fetch(url, opts).then(function(r){
+    var ctrl = (typeof AbortController === "function") ? new AbortController() : null;
+    var timer = null;
+    if (ctrl) {
+      opts.signal = ctrl.signal;
+      timer = setTimeout(function(){ try { ctrl.abort(); } catch(e){} }, 10000);
+    }
+    function done(v){ if (timer) clearTimeout(timer); return v; }
+    var p = fetch(url, opts).then(function(r){
       if (!r.ok) {
         var err = new Error("HTTP " + r.status);
         err.status = r.status;
@@ -802,6 +809,7 @@ footer button:hover{color:var(--accent)}
       if (method === "GET" || method === "PUT") return r.json().catch(function(){ return null; });
       return null;
     });
+    return p.then(done, function(e){ done(null); throw e; });
   }
   function asObject(v){
     return (v && typeof v === "object") ? v : {};
@@ -909,6 +917,7 @@ footer button:hover{color:var(--accent)}
       setStatus("로컬 모드", false);
       stopPolling();
       var hint = "DB에 연결하지 못했어요. 주소와 규칙(.read/.write 허용)을 확인해 주세요.";
+      if (err && err.name === "AbortError") hint = "응답이 없어 10초에 중단했어요. 주소를 확인해 주세요.";
       if (err && err.status === 401) hint = "권한이 막혔어요. Realtime Database 규칙에서 읽기/쓰기를 허용해 주세요.";
       if (err && err.status === 404) hint = "주소는 맞지만 데이터베이스가 아직 만들어지지 않았어요. 콘솔에서 DB를 먼저 만들어 주세요.";
       if (!silent) toast(hint);
@@ -1345,7 +1354,8 @@ footer button:hover{color:var(--accent)}
       }).catch(function(err){
         cfg.dbUrl = backup;
         st.className = "status-line err";
-        if (err && err.status === 401) st.textContent = "✕ 규칙에서 읽기/쓰기를 허용해 주세요 (테스트 모드).";
+        if (err && err.name === "AbortError") st.textContent = "✕ 10초 안에 응답이 없어요. 주소를 확인해 주세요.";
+        else if (err && err.status === 401) st.textContent = "✕ 규칙에서 읽기/쓰기를 허용해 주세요 (테스트 모드).";
         else if (err && err.status === 404) st.textContent = "✕ 데이터베이스가 없어요. 콘솔에서 먼저 만들어 주세요.";
         else st.textContent = "✕ 연결하지 못했어요. 주소를 다시 확인해 주세요.";
       });
