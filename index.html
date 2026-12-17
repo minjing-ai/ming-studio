@@ -73,6 +73,7 @@
 }
 
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+[hidden]{display:none!important}
 html,body{margin:0;padding:0}
 body{
   font-family:"Pretendard Variable",Pretendard,-apple-system,BlinkMacSystemFont,system-ui,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;
@@ -220,6 +221,7 @@ body::before{
   display:inline-block;margin-left:5px;font-size:11px;font-weight:700;
   padding:1px 6px;border-radius:999px;background:rgba(0,0,0,.06);
 }
+.tab .count:empty{display:none}
 .tab[aria-selected="true"] .count{background:rgba(255,255,255,.24)}
 
 /* ---------- floor plan ---------- */
@@ -298,6 +300,7 @@ body::before{
 .msg .m-who .tag.t2{background:var(--pink-soft);color:var(--pink);border-color:rgba(232,93,158,.2)}
 .msg .m-who .tag.t3{background:var(--mint-soft);color:var(--mint);border-color:rgba(18,137,106,.2)}
 .msg .bubble{
+  display:inline-block;max-width:100%;
   background:var(--surface-3);border:1px solid var(--line);border-radius:4px 16px 16px 16px;
   padding:10px 13px;font-size:13.5px;white-space:pre-wrap;word-break:break-word;
 }
