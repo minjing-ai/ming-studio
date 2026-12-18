@@ -6,4 +6,4 @@
  *
  * 비워 두면 접속한 브라우저의 설정(⚙️ DB 연동) 또는 localStorage를 사용합니다.
  */
-window.MING_STUDIO_CONFIG = { dbUrl: "" };
+window.MING_STUDIO_CONFIG = { dbUrl: "https://ming-studio-b8f90-default-rtdb.firebaseio.com" };
