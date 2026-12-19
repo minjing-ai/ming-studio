@@ -679,7 +679,10 @@ footer button:hover{color:var(--accent)}
    밍 스튜디오 — 데이터 계층
    로컬(localStorage) ↔ Firebase Realtime Database(REST)
    memos: { id: { author, text, tag, team, ts } }
-   tasks: { id: { title, team, owner, status, ts } }
+   tasks: { id: { title, team, owner, status, statusDay, ts } }
+   날짜·시간은 항상 한국 시간(Asia/Seoul) 기준이다. 자정이 지나면 '오늘의 오피스'
+   날짜가 자동으로 넘어가고, 구성원 상태 칩(일하는 중 / 오늘 분량 완료 / 대기 중)은
+   그날(statusDay) 바뀐 업무만 보고 다시 계산되므로 새 날짜에는 '대기 중'으로 초기화된다.
    ========================================================= */
 (function(){
   "use strict";
@@ -749,22 +752,64 @@ footer button:hover{color:var(--accent)}
     clearTimeout(toast._t);
     toast._t = setTimeout(function(){ t.classList.remove("show"); }, 2400);
   }
+  /* ---------- 날짜·시간 (항상 한국 시간 Asia/Seoul 기준) ----------
+     보는 기기의 시간대(UTC 등)와 상관없이 오피스 날짜가 한국 시간으로 넘어가도록
+     UTC+9로 계산한다. 한국은 서머타임이 없다. */
+  var KST_MS = 9 * 60 * 60 * 1000;
+  var WEEKDAYS = ["일","월","화","수","목","금","토"];
+  function kstParts(ts){
+    var t = (ts == null || isNaN(Number(ts))) ? Date.now() : Number(ts);
+    var d = new Date(t + KST_MS);
+    return {
+      y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate(),
+      wd: d.getUTCDay(), h: d.getUTCHours(), mi: d.getUTCMinutes()
+    };
+  }
+  function kstDayKey(ts){
+    var p = kstParts(ts);
+    return p.y + "-" + (p.m < 10 ? "0" : "") + p.m + "-" + (p.d < 10 ? "0" : "") + p.d;
+  }
+  function todayKey(){ return kstDayKey(Date.now()); }
+  var currentDayKey = todayKey();
+  var dayTimer = null;
+  /* 자정이 지나 날짜가 바뀌었으면 true를 돌려주고 currentDayKey를 갱신한다. */
+  function checkDayRollover(){
+    var k = todayKey();
+    if (k !== currentDayKey) {
+      currentDayKey = k;
+      return true;
+    }
+    return false;
+  }
+  function msUntilNextKstMidnight(){
+    var now = Date.now(), p = kstParts(now);
+    var nextMid = Date.UTC(p.y, p.m - 1, p.d + 1, 0, 0, 0) - KST_MS;
+    return Math.max(1000, nextMid - now + 400);
+  }
+  function scheduleDayRollover(){
+    if (dayTimer) clearTimeout(dayTimer);
+    dayTimer = setTimeout(function(){
+      if (checkDayRollover()) renderAll();
+      scheduleDayRollover();
+    }, msUntilNextKstMidnight());
+  }
   function timeLabel(ts){
-    var d = new Date(ts);
-    var h = d.getHours(), m = d.getMinutes();
-    var ap = h < 12 ? "오전" : "오후";
-    var hh = h % 12; if (hh === 0) hh = 12;
-    return ap + " " + hh + ":" + (m < 10 ? "0" + m : m);
+    var p = kstParts(ts);
+    var ap = p.h < 12 ? "오전" : "오후";
+    var hh = p.h % 12; if (hh === 0) hh = 12;
+    return ap + " " + hh + ":" + (p.mi < 10 ? "0" + p.mi : p.mi);
   }
   function dayLabel(ts){
-    var d = new Date(ts), n = new Date();
-    var same = d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate();
-    if (same) return "오늘 · " + (d.getMonth() + 1) + "월 " + d.getDate() + "일";
-    return d.getFullYear() + "년 " + (d.getMonth() + 1) + "월 " + d.getDate() + "일";
+    var p = kstParts(ts);
+    if (kstDayKey(ts) === todayKey()) return "오늘 · " + p.m + "월 " + p.d + "일";
+    return p.y + "년 " + p.m + "월 " + p.d + "일";
   }
   function dayKey(ts){
-    var d = new Date(ts);
-    return d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate();
+    return kstDayKey(ts);
+  }
+  /* 업무의 상태(대기/진행/완료)가 마지막으로 바뀐 날. 예전 데이터는 만든 날(ts)로 본다. */
+  function taskStatusDay(t){
+    return (t && t.statusDay) ? t.statusDay : dayKey(t && t.ts);
   }
 
   /* ---------- storage ---------- */
@@ -962,6 +1007,9 @@ footer button:hover{color:var(--accent)}
           saveLocal();
           renderAll();
         }
+        else if (checkDayRollover()) {
+          renderAll();
+        }
         lastSync = Date.now();
         setStatus("실시간 연결 중", true);
       }).catch(function(){
@@ -1020,7 +1068,7 @@ footer button:hover{color:var(--accent)}
       var t = state.tasks[k];
       return { id: k, title: legacyText(t.title || ""), team: t.team || "content",
                owner: normAuthor(t.owner), status: t.status || "todo",
-               ts: Number(t.ts) || 0 };
+               statusDay: t.statusDay || "", ts: Number(t.ts) || 0 };
     }).sort(function(a, b){ return a.ts - b.ts; });
   }
 
@@ -1039,8 +1087,12 @@ footer button:hover{color:var(--accent)}
       return '<div class="stat"><div class="n">' + c.n + '</div><div class="l">' + c.l + "</div></div>";
     }).join("");
 
+    // 구성원 상태 칩은 '오늘(한국 날짜)' 바뀐 업무만 보고 정한다.
+    // 날짜가 넘어가면 어제의 '일하는 중 / 오늘 분량 완료'는 남지 않고 '대기 중'으로 초기화된다.
+    var today = todayKey();
+    var todayTasks = tasks.filter(function(t){ return taskStatusDay(t) === today; });
     var chips = ["mingu", "muse", "ming"].map(function(who){
-      var mine = tasks.filter(function(t){ return t.owner === who; });
+      var mine = todayTasks.filter(function(t){ return t.owner === who; });
       var w = mine.filter(function(t){ return t.status === "doing"; }).length;
       var d = mine.filter(function(t){ return t.status === "done"; }).length;
       var cls = w ? "working" : (d && mine.length === d ? "done" : "waiting");
@@ -1050,9 +1102,10 @@ footer button:hover{color:var(--accent)}
     }).join("");
     $("memberChips").innerHTML = chips;
 
-    var d = new Date();
-    $("todayLabel").textContent = (d.getMonth() + 1) + "월 " + d.getDate() + "일 " + "(" +
-      ["일","월","화","수","목","금","토"][d.getDay()] + ")";
+    var p = kstParts(Date.now());
+    var todayEl = $("todayLabel");
+    todayEl.textContent = p.m + "월 " + p.d + "일 (" + WEEKDAYS[p.wd] + ")";
+    todayEl.title = "한국 시간 기준 · " + p.y + "년 " + p.m + "월 " + p.d + "일";
   }
 
   /* ---------- render: floor ---------- */
@@ -1174,6 +1227,7 @@ footer button:hover{color:var(--accent)}
   }
 
   function renderAll(){
+    checkDayRollover();
     renderStats();
     renderFloor();
     renderChat();
@@ -1292,6 +1346,8 @@ footer button:hover{color:var(--accent)}
           var order = ["todo", "doing", "done"];
           var i = order.indexOf(t.status || "todo");
           t.status = order[(i + 1) % order.length];
+          t.statusDay = todayKey();
+          t.statusTs = Date.now();
           putTask(kid, t);
           renderAll();
         }
@@ -1307,7 +1363,7 @@ footer button:hover{color:var(--accent)}
       putTask(id, {
         title: title, team: currentTeam,
         owner: $("teamTaskOwner").value || "mingu",
-        status: "todo", ts: Date.now(), c: clientId
+        status: "todo", statusDay: todayKey(), ts: Date.now(), c: clientId
       });
       input.value = "";
       renderAll();
@@ -1330,7 +1386,7 @@ footer button:hover{color:var(--accent)}
       var id = uid();
       putTask(id, {
         title: title, team: $("qtTeam").value,
-        owner: $("qtOwner").value, status: "todo", ts: Date.now(), c: clientId
+        owner: $("qtOwner").value, status: "todo", statusDay: todayKey(), ts: Date.now(), c: clientId
       });
       input.value = "";
       $("quickTaskForm").hidden = true;
@@ -1427,7 +1483,10 @@ footer button:hover{color:var(--accent)}
     });
 
     document.addEventListener("visibilitychange", function(){
-      if (document.visibilityState === "visible" && connected && cfg.dbUrl) {
+      if (document.visibilityState !== "visible") return;
+      // 잠자다 깨서 돌아온 경우처럼 타이머가 자정을 놓쳤어도 바로 날짜를 맞춘다.
+      if (checkDayRollover()) renderAll();
+      if (connected && cfg.dbUrl) {
         Promise.all([rest("GET", "memos"), rest("GET", "tasks")]).then(function(res){
           state.memos = asObject(res[0]);
           state.tasks = asObject(res[1]);
@@ -1435,6 +1494,9 @@ footer button:hover{color:var(--accent)}
           renderAll();
         }).catch(function(){});
       }
+    });
+    window.addEventListener("focus", function(){
+      if (checkDayRollover()) renderAll();
     });
   }
 
@@ -1454,6 +1516,7 @@ footer button:hover{color:var(--accent)}
     }
     bind();
     renderAll();
+    scheduleDayRollover();
     if (cfg.dbUrl) {
       connectDb(true);
     } else {
